@@ -168,7 +168,8 @@ def start():
         print("Piloto de superficie activo. Marca la región de análisis y ejecuta un análisis nuevo.", flush=True)
     process = subprocess.Popen([str(python_for(".venv")), "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8011", "--workers", "1"], cwd=ROOT, env=env)
     try:
-        for _ in range(60):
+        deadline = time.monotonic() + 150
+        while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise RuntimeError("La API no pudo iniciar. Revisa el mensaje que aparece arriba.")
             try:
