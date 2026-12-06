@@ -31,7 +31,7 @@ services:
     volumes:
       - app-storage:/app/backend/storage
       - type: bind
-        source: ${REGOVA_CHECKPOINT:-./backend/data/training/yolo_runs/segundo_60_extra10_20261112/weights/best.pt}
+        source: ${REGOVA_CHECKPOINT:-./backend/data/training/yolo_runs/ab_vacios_control_20261123/weights/best.pt}
         target: /models/pesos.pt
         read_only: true
         bind:
