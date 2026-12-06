@@ -4,7 +4,8 @@ import { Results } from './Results';
 import { History } from './History';
 import type { Polygon } from './PolygonEditor';
 import type { AnalysisResult, Settings } from './types';
-import { analyzeImage, getAnalysis, getSettings } from './api';
+import { analyzeImage, getAnalysis } from './api';
+import { getAnalysisSettings } from '../../services/analysisSettings';
 import './Flow.css';
 
 function subscribe(callback: () => void) { window.addEventListener('hashchange', callback); return () => window.removeEventListener('hashchange', callback); }
@@ -27,7 +28,7 @@ export default function AnalysisFlow({ history = false, review = false }: { hist
   useEffect(() => {
     let active = true;
     if(history || requestedId) return;
-    getSettings().then(value => { if (active) setSettings(value); }).catch(() => { if(active) setError('No se pudo conectar al backend. Inicia backend/EJECUTAR.bat y reintenta.'); });
+    getAnalysisSettings(AbortSignal.timeout(15000)).then(value => { if (active) setSettings(value); }).catch(() => { if(active) setError('No se pudo conectar al backend. Inicia backend/EJECUTAR.bat y reintenta.'); });
     return () => {active = false;};
   }, [retry,history,requestedId]);
   useEffect(() => {

@@ -1,0 +1,52 @@
+x-db-env: &db-env
+  REGOVA_DB_HOST: db
+  REGOVA_DB_NAME: regova
+  REGOVA_DB_USER: regova_app
+  REGOVA_DB_PASSWORD: ${REGOVA_DB_PASSWORD:?Define REGOVA_DB_PASSWORD en .env}
+  REGOVA_STORAGE_ROOT: /app/backend/storage
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: regova
+      POSTGRES_PASSWORD: ${REGOVA_POSTGRES_PASSWORD:?Define REGOVA_POSTGRES_PASSWORD en .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./backend/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "regova"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  init:
+    image: regova-equipo:dev
+    build: ./.docker-build-equipo
+    command: ["python", "docker_bootstrap.py"]
+    environment:
+      <<: *db-env
+      REGOVA_POSTGRES_PASSWORD: ${REGOVA_POSTGRES_PASSWORD:?Define REGOVA_POSTGRES_PASSWORD en .env}
+      REGOVA_ADMIN_PASSWORD: ${REGOVA_ADMIN_PASSWORD:?Define REGOVA_ADMIN_PASSWORD en .env}
+    volumes:
+      - app-storage:/app/backend/storage
+      - ./docker-models:/models:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    image: regova-equipo:dev
+    pull_policy: never
+    environment: *db-env
+    ports:
+      - "127.0.0.1:8011:8011"
+    volumes:
+      - app-storage:/app/backend/storage
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:
+  app-storage:

@@ -1,5 +1,5 @@
 import { apiFetch } from '../../services/http';
-import type { AnalysisMethod, AnalysisResult, Health, HistoryItem, Metrics, Settings, TrainingStatus } from "./types";
+import type { AnalysisMethod, AnalysisResult, HistoryItem, TrainingStatus } from "./types";
 
 async function parse<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => null);
@@ -38,20 +38,7 @@ export async function analyzeImage(file: File, opts: AnalyzeOptions): Promise<An
 
 export const getAnalysis = async (id: number) => parse<AnalysisResult>(await apiFetch(`/api/analyze/${id}`,{signal:AbortSignal.timeout(15000)}));
 export const getHistory = async (limit = 200) => parse<HistoryItem[]>(await apiFetch(`/api/history?limit=${limit}`,{signal:AbortSignal.timeout(15000)}));
-export const getMetrics = async () => parse<Metrics>(await apiFetch("/api/metrics"));
-export const getSettings = async () => parse<Settings>(await apiFetch("/api/settings",{signal:AbortSignal.timeout(15000)}));
-export const getHealth = async () => parse<Health>(await apiFetch("/api/health"));
 export const reportUrl = (id: number) => `/api/analyze/${id}/report.pdf`;
-
-export async function saveSettings(body: Partial<Settings>): Promise<Settings> {
-  return parse<Settings>(
-    await apiFetch("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    })
-  );
-}
 
 export const getTraining = async () => parse<TrainingStatus>(await apiFetch("/api/training/status"));
 

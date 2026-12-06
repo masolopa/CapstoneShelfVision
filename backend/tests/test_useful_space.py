@@ -163,7 +163,7 @@ def test_experiment_does_not_change_surface_or_product_count(monkeypatch):
     assert after['conteo']['vacios_visuales']
 
 
-def test_surface_pilot_alerts_for_review_without_reclassifying_unknown(monkeypatch):
+def test_surface_pilot_flags_review_without_triggering_availability_alert(monkeypatch):
     def detect(img, conf=.25):
         return {'productos': (np.array([[20, 20, 90, 260.]]), np.array([.9])),
                 'vacios': (np.empty((0, 4)), np.empty(0))}
@@ -175,8 +175,9 @@ def test_surface_pilot_alerts_for_review_without_reclassifying_unknown(monkeypat
     settings = {'threshold': 30, 'low_threshold': 70, 'min_side_px': 200}
     result, _ = process_image(data, opts, settings)
 
-    assert result['alert'] and result['alert_basis'] == 'product_coverage_review'
-    assert result['reason'].startswith('Revisar góndola')
+    assert not result['alert']
+    assert result['criticality'] == 'aceptable'
+    assert any(warning.startswith('Revisar góndola') for warning in result['warnings'])
     assert result['requires_review']
     assert result['availability_pct'] > 30 >= result['alert_product_coverage_pct']
     assert result['areas_px']['unknown'] > 0

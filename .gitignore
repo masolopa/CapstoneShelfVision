@@ -33,3 +33,8 @@ backend/storage/
 !/backend/data/training/yolo_runs/segundo_60_extra10_20261112/weights/best.pt
 /reports/
 /work/
+
+# Ejecución local con Docker
+/.env.regova
+/.docker-build-equipo/
+/docker-models/

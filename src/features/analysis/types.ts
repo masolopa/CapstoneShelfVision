@@ -52,23 +52,10 @@ export interface HistoryItem {
   criticality: Criticality;
 }
 
-export interface Metrics {
-  total_analyses: number;
-  avg_availability_pct: number | null;
-  avg_empty_pct: number | null;
-  alerts: number;
-}
-
 export interface Settings {
   threshold: number;
   max_upload_mb: number;
   min_side_px: number;
-}
-
-export interface Health {
-  status: string;
-  detector: string;
-  model_ml: string;
 }
 
 export interface TrainingStatus {

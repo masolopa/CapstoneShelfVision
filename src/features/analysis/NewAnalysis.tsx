@@ -23,7 +23,7 @@ interface Props {
   onAnalyze: () => void;
   onError: (msg: string) => void;
   method: AnalysisMethod;
-  
+
   filas: number | null;
   onFilas: (n: number | null) => void;
   metadata: { pasillo: string; captureDate: string; reference: string; observations: string };

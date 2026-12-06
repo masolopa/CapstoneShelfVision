@@ -19,24 +19,45 @@ with redirect_stdout(sys.stderr):
     from ultralytics import YOLO
 
 
+def predict(model, image, conf, imgsz, device):
+    with redirect_stdout(sys.stderr):
+        result = model.predict(image, imgsz=imgsz, conf=conf, device=device, verbose=False, max_det=1000)[0]
+    h, w = result.orig_shape
+    boxes = [[float(x) for x in (*xyxy, c, k)]
+             for xyxy, c, k in zip(result.boxes.xyxy.tolist(), result.boxes.conf.tolist(), result.boxes.cls.tolist())]
+    return {"width": int(w), "height": int(h), "boxes": boxes}
+
+
+def serve(model, imgsz, device):
+    for line in sys.stdin:
+        try:
+            request = json.loads(line)
+            response = predict(model, request["image"], request["conf"], imgsz, device)
+        except Exception as error:
+            response = {"error": str(error)}
+        print(json.dumps(response), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--weights", required=True)
-    ap.add_argument("--image", required=True)
+    ap.add_argument("--image")
+    ap.add_argument("--serve", action="store_true")
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--imgsz", type=int, default=1024)
     ap.add_argument("--device", default=os.environ.get("REGOVA_YOLO_DEVICE", "auto"))
     args = ap.parse_args()
+    if args.serve == bool(args.image):
+        ap.error("Elige --serve o --image.")
     import torch
     device = ("0" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
 
     with redirect_stdout(sys.stderr):
         model = YOLO(args.weights)
-        r = model.predict(args.image, imgsz=args.imgsz, conf=args.conf, device=device, verbose=False, max_det=1000)[0]
-    h, w = r.orig_shape
-    boxes = [[float(x) for x in (*xyxy, c, k)]
-             for xyxy, c, k in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist())]
-    json.dump({"width": int(w), "height": int(h), "boxes": boxes}, sys.stdout)
+    if args.serve:
+        serve(model, args.imgsz, device)
+    else:
+        json.dump(predict(model, args.image, args.conf, args.imgsz, device), sys.stdout)
 
 
 if __name__ == "__main__":

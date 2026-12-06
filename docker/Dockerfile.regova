@@ -1,0 +1,21 @@
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY index.html tsconfig*.json vite.config.ts ./
+COPY public ./public
+COPY src ./src
+RUN npm run build
+
+FROM python:3.13-slim-bookworm
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 SHELFVISION_TRAIN_PYTHON=/opt/vision/bin/python REGOVA_YOLO_DEVICE=cpu YOLO_CONFIG_DIR=/tmp/regova-yolo
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
+WORKDIR /app/backend
+COPY backend/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt && python -m venv /opt/vision && /opt/vision/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.6.0 torchvision==0.21.0 && /opt/vision/bin/pip install --no-cache-dir ultralytics==8.3.159
+COPY backend/app ./app
+COPY backend/training ./training
+COPY --from=frontend /build/dist /app/dist
+COPY docker/bootstrap.py ./docker_bootstrap.py
+EXPOSE 8011
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8011"]

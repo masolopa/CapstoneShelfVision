@@ -1,5 +1,7 @@
 """Procesamiento de visión sin acceso a base de datos ni sesiones."""
-import base64, time, os
+import base64
+import os
+from time import perf_counter
 from fastapi import HTTPException
 from app.availability import AreaBreakdown, compute_availability
 from app.vision.baseline import analyze_image_bytes, render_overlay
@@ -24,7 +26,7 @@ def process_image(data, opts, s):
     capture_date=opts.get("capture_date", "")
     reference=opts.get("reference", "")
     observations=opts.get("observations", "")
-    t0 = time.time()
+    t0 = perf_counter()
     try:
         img, out = analyze_image_bytes(data, roi_poly, excl, struct,
                                        preprocess_cfg=PreprocessConfig(min_side=s["min_side_px"]),
@@ -63,7 +65,7 @@ def process_image(data, opts, s):
         "threshold": s["threshold"], "low_threshold": s["low_threshold"], "classification_version": 2, "excluded_px": c["excluded"],
         "areas_px": c, "warnings": q.warnings if q else [],
         "quality": {"blur_score": q.blur_score, "mean_brightness": q.mean_brightness} if q else None,
-        "inference_seconds": round(time.time() - t0, 3), "method": out.method,
+        "inference_seconds": round(perf_counter() - t0, 3), "method": out.method,
         "perspective_corrected": False,
         "overlay_jpg_b64": base64.b64encode(overlay).decode(),
         "conteo": conteo,
@@ -80,8 +82,7 @@ def process_image(data, opts, s):
                     f"igual o por debajo del umbral crítico ({s['threshold']}%). "
                     "La señal incluye la superficie desconocida al evaluar cuánto espacio quedó sin producto detectado."
                 )
-                result.update(alert=True, criticality='critica', reason=reason,
-                              alert_basis='product_coverage_review', requires_review=True)
+                result['requires_review'] = True
                 result['warnings'].append(reason)
     result['availability_basis'] = 'surface'
     result['surface_availability_pct'] = res.availability_pct
@@ -134,5 +135,3 @@ def _conteo(img, out, roi_poly, filas, umbral, low_threshold=None, *, use_fronts
     res["resumen"]["huecos_detectados"] = len(res["huecos"])
     res["resumen"]["frentes_para_rellenar_huecos"] = sum(h["frentes_para_rellenar"] for h in res["huecos"])
     return res
-
-

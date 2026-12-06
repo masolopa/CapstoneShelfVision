@@ -1,12 +1,15 @@
 """Detector YOLO de producto como subproceso del entorno de entrenamiento.
 
 torch y ultralytics viven en `backend/.venv-train`, no en el entorno de la app. Por eso la app llama a
-`training/infer_yolo.py` con ese Python. Cada llamada paga el arranque de torch (varios segundos).
+`training/infer_yolo.py` con ese Python. El proceso se conserva entre análisis para reutilizar el modelo cargado.
 
 Pesos: el checkpoint registrado en `data/training/status.json` (ver app/training.py).
 Python: `SHELFVISION_TRAIN_PYTHON` si está definido; si no, `backend/.venv-train/Scripts/python.exe`.
 """
+import atexit
 import json, os, subprocess, tempfile
+from queue import Empty, Queue
+from threading import Lock, Thread
 from contextvars import ContextVar
 ACTIVE_WEIGHTS = ContextVar("regova_active_weights", default=None)
 
@@ -21,6 +24,78 @@ TIMEOUT_S = 120
 
 class DetectorUnavailable(RuntimeError):
     pass
+
+
+class _DetectorWorker:
+    def __init__(self):
+        self.lock = Lock()
+        self.process = None
+        self.key = None
+
+    def _stop(self):
+        if self.process is None:
+            return
+        process, self.process = self.process, None
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        process.stdin.close()
+        process.stdout.close()
+
+    def close(self):
+        with self.lock:
+            self._stop()
+
+    @staticmethod
+    def _read_responses(stdout, responses):
+        try:
+            for line in stdout:
+                responses.put(line)
+        finally:
+            responses.put(None)
+
+    def detect(self, python, weights, image, conf):
+        key = (python, weights, os.environ.get("REGOVA_YOLO_DEVICE", "auto"))
+        with self.lock:
+            try:
+                if self.key != key or self.process is None or self.process.poll() is not None:
+                    self._stop()
+                    runtime_env = os.environ.copy()
+                    config_dir = runtime_env.setdefault(
+                        "YOLO_CONFIG_DIR", os.path.join(DATA_DIR, "training", "ultralytics_config"))
+                    os.makedirs(config_dir, exist_ok=True)
+                    self.process = subprocess.Popen(
+                        [python, "-u", "-m", "training.infer_yolo", "--weights", weights, "--serve"],
+                        cwd=BACKEND_DIR, env=runtime_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        text=True, encoding="utf-8", errors="replace", bufsize=1,
+                    )
+                    self.key = key
+                    self.responses = Queue()
+                    Thread(target=self._read_responses, args=(self.process.stdout, self.responses), daemon=True).start()
+                self.process.stdin.write(json.dumps({"image": image, "conf": conf}) + "\n")
+                self.process.stdin.flush()
+                line = self.responses.get(timeout=TIMEOUT_S)
+                if line is None:
+                    raise DetectorUnavailable("El proceso del detector se cerró sin responder")
+                result = json.loads(line)
+            except Empty as error:
+                self._stop()
+                raise DetectorUnavailable("El detector tardó demasiado") from error
+            except (OSError, ValueError) as error:
+                self._stop()
+                raise DetectorUnavailable("No se pudo comunicar con el detector") from error
+            if "error" in result:
+                self._stop()
+                raise DetectorUnavailable("Falló el detector: " + result["error"][:300])
+            return result
+
+
+_worker = _DetectorWorker()
+atexit.register(_worker.close)
 
 
 def _python() -> str:
@@ -69,19 +144,7 @@ def detect_all(img_bgr: np.ndarray, conf: float = 0.25) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, "imagen.jpg")
         cv2.imwrite(src, img_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
-        cmd = [python, "-m", "training.infer_yolo", "--weights", weights, "--image", src, "--conf", str(conf)]
-        try:
-            runtime_env = os.environ.copy()
-            config_dir = os.path.join(DATA_DIR, "training", "ultralytics_config")
-            os.makedirs(config_dir, exist_ok=True)
-            runtime_env.setdefault("YOLO_CONFIG_DIR", config_dir)
-            proc = subprocess.run(cmd, cwd=BACKEND_DIR, capture_output=True, text=True, timeout=TIMEOUT_S,
-                                  env=runtime_env)
-        except subprocess.TimeoutExpired as e:
-            raise DetectorUnavailable("El detector tardó demasiado") from e
-    if proc.returncode != 0:
-        raise DetectorUnavailable("Falló el detector: " + proc.stderr.strip().splitlines()[-1][:300])
-    out = json.loads(proc.stdout)
+        out = _worker.detect(python, weights, src, conf)
     rows = np.asarray(out["boxes"], dtype=np.float64).reshape(-1, 6)
     h0, w0 = out["height"], out["width"]
     h1, w1 = img_bgr.shape[:2]
@@ -98,3 +161,15 @@ def detect_all(img_bgr: np.ndarray, conf: float = 0.25) -> dict:
 def detect_products(img_bgr: np.ndarray, conf: float = 0.25) -> tuple[np.ndarray, np.ndarray]:
     """Solo las cajas de producto (compatibilidad). Ver detect_all."""
     return detect_all(img_bgr, conf)["productos"]
+
+
+def warm_up(weights):
+    token = ACTIVE_WEIGHTS.set(str(weights))
+    try:
+        detect_all(np.zeros((1024, 1024, 3), dtype=np.uint8))
+    finally:
+        ACTIVE_WEIGHTS.reset(token)
+
+
+def close_detector():
+    _worker.close()

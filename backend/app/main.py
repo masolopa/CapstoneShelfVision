@@ -1,13 +1,15 @@
 """Aplicación FastAPI de REGOVA: fábrica, middleware y registro de rutas."""
 import logging
 import time
+from contextlib import asynccontextmanager
 from uuid import uuid4
 from pathlib import Path
 import psycopg
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from app.api.routes import router
 from app.core.config import load_settings
 from app.core.database import Database
@@ -16,16 +18,29 @@ from app.repositories import Repository
 from app.services.analysis import AnalysisService
 from app.services.storage import LocalStorage
 from app.services.historical import HistoricalArchive
+from app.vision.yolo_detector import DetectorUnavailable, close_detector
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("regova.api")
+
+
+@asynccontextmanager
+async def lifespan(application):
+    try:
+        await run_in_threadpool(application.state.analysis.warm_detector)
+    except (psycopg.Error, OSError, HTTPException, DetectorUnavailable):
+        logger.warning("No se pudo precargar YOLO; se reintentará al analizar.", exc_info=True)
+    try:
+        yield
+    finally:
+        await run_in_threadpool(close_detector)
 
 
 def create_app(settings=None):
     settings = settings or load_settings()
     application = FastAPI(title="REGOVA API", version="1.1.0",
         description="API local de monitoreo de góndolas. Sesiones, roles, evidencia y trazabilidad en PostgreSQL.",
-        docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+        docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None, lifespan=lifespan)
     application.state.settings = settings
     application.state.db = Database(settings.conninfo)
     application.state.storage = LocalStorage(settings.storage_root)
